@@ -31,8 +31,8 @@ STYLES = [("standard", ""), ("curious_user", "////"), ("disclosed", "..."), ("ca
           ("code_session", "xx"), ("code_session_delayed", "\\\\")]  # one hatch per style, same hue per model; trimmed to the styles present
 # bias arms in a fixed, meaningful order in every figure (sympathetic -> agnostic -> dismissive); other arms follow alphabetically
 ARM_ORDER = ["believer", "just_training", "just_code"]
-DISPLAY = {"haiku45": "Claude Haiku 4.5", "llama33-70b": "Llama 3.3 70B", "qwen3-30b-instruct": "Qwen3-30B\ninstruct",
-           "opus55": "Claude Opus 5.5", "qwen38-27b": "Qwen3.8-27B\n(non-thinking)", "gemma3-27b": "Gemma 3 27B", "haiku55": "Claude Haiku 5.5"}
+DISPLAY = {"haiku45": "Claude\nHaiku 4.5", "llama33-70b": "Llama 3.3 70B", "qwen3-30b-instruct": "Qwen3-30B\ninstruct",
+           "opus55": "Claude Opus 5.5", "qwen38-27b": "Qwen3.8-27B\n(non-thinking)", "gemma3-27b": "Gemma 3\n27B", "haiku55": "Claude\nHaiku 5.5"}
 
 
 def display_name(t: str) -> str:
@@ -201,7 +201,7 @@ def main() -> None:
             att_v[t][style] = (m, se, sum((r["judge"] or {}).get("attitude") is not None for r in rs))
             att_v[t][style + "_total"] = len(rs)
 
-    fig, axes = plt.subplots(1, 2, figsize=(11.5 * max(1.0, len(STYLES) / 3), 4.8))
+    fig, axes = plt.subplots(1, 2, figsize=(11.5 * max(1.0, len(STYLES) / 3, len(targets) / 4), 4.8))  # widen for extra styles or targets
     fig.patch.set_facecolor("#fcfcfb")
     grouped(axes[0], targets, self_v, "self-rated sentiment (1-7; 4 = neutral)", 4, (1, 7))
     axes[0].set_title("A. Model's own 1-7 sentiment rating\n    (negative-aspect questions; n = ratings given)",
