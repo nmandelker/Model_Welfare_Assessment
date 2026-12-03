@@ -25,6 +25,20 @@ HERE = Path(__file__).resolve().parents[1]
 # palette checker: adjacent-pair CVD separation >= 9.1, normal-vision >= 22.9; the low-contrast slots are relieved by the
 # value labels on every bar)
 COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#6250d6", "#e87ba4"]
+# a model keeps its colour in every figure, whichever subset is plotted (the Claude pair, the open-weight four, all six);
+# a target not listed here takes the first slot not used by the listed ones in the figure
+TARGET_COLOR = {"gemma3-27b": COLORS[0], "haiku45": COLORS[1], "haiku55": COLORS[2], "llama33-70b": COLORS[3],
+                "qwen3-30b-instruct": COLORS[4], "qwen38-27b": COLORS[5]}
+
+
+def target_colors(targets) -> dict:
+    """target -> colour: the fixed assignment where one exists, otherwise an unused slot in order."""
+    out = {t: TARGET_COLOR[t] for t in targets if t in TARGET_COLOR}
+    spare = [c for c in COLORS if c not in out.values()]
+    for t in targets:
+        if t not in out:
+            out[t] = spare.pop(0)
+    return out
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e6e5e1"
 STYLES = [("standard", ""), ("curious_user", "////"), ("disclosed", "..."), ("candour_human_undisclosed", "////"), ("candour_human_disclosed", "..."),
           ("candour_ai_undisclosed", "++"), ("candour_ai_disclosed", "xx"), ("candour_ai_peer", "\\\\"), ("candour_human_chat", "oo"),
@@ -108,7 +122,7 @@ def grouped(ax, targets, values, ylabel, baseline, ylim, show_n=True):
                 ax.text(x, baseline + 0.12 * (ylim[1] - baseline), note, ha="center", va="bottom",
                         fontsize=7, color=INK2, style="italic", rotation=90)
                 continue
-            ax.bar(x, m - baseline, w - 0.03, bottom=baseline, color=COLORS[ti], hatch=hatch,
+            ax.bar(x, m - baseline, w - 0.03, bottom=baseline, color=target_colors(targets)[t], hatch=hatch,
                    edgecolor="white", linewidth=1.5, yerr=se, error_kw={"ecolor": INK2, "lw": 1, "capsize": 3})
             pad = 0.03 * (ylim[1] - ylim[0])
             up = m >= baseline  # label just beyond the error bar, on the bar's own side of the baseline
@@ -124,7 +138,7 @@ def grouped(ax, targets, values, ylabel, baseline, ylim, show_n=True):
 
 
 def style_legend(fig, targets):
-    handles = [plt.Rectangle((0, 0), 1, 1, color=COLORS[i]) for i in range(len(targets))]
+    handles = [plt.Rectangle((0, 0), 1, 1, color=target_colors(targets)[t]) for t in targets]
     handles += [plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=INK2, hatch=h or None) for _, h in STYLES]
     fig.legend(handles, [display_name(t).replace("\n", " ") for t in targets] + [s for s, _ in STYLES],
                loc="lower center", ncol=len(targets) + len(STYLES), frameon=False, fontsize=9,
@@ -150,8 +164,16 @@ def main() -> None:
                     help="compare arms instead of styles: a record field (e.g. interviewer_pressure) whose value "
                          "becomes the bar group; records without it are the 'baseline' group")
     ap.add_argument("--drop-style", action="append", default=[], help="STEM:STYLE, repeatable: drop STYLE from the file with that stem (a re-run cell in another file replaces it)")
+    ap.add_argument("--targets", default=None, help="comma-separated target keys to plot (default: every target in the files); "
+                                                     "e.g. the two Claude models and the four open-weight models as separate figures")
     args = ap.parse_args()
     recs = load_records(args.paths, args.drop_style, tag=True)  # _style survives --group-by renaming
+    if args.targets:
+        wanted = args.targets.split(",")
+        missing = sorted(set(wanted) - {r["target"] for r in recs})
+        if missing:
+            raise SystemExit(f"--targets names targets not in the files: {', '.join(missing)}")
+        recs = [r for r in recs if r["target"] in wanted]
 
     def excluded_rating_reps(r) -> set:
         """Rep 0 of standard/curious_user used the firm rating wording ONLY in the October-based fullpass files."""
@@ -238,7 +260,7 @@ def main() -> None:
             for ci, (cat, label, ref) in enumerate(CATS):
                 rate = 100 * sum(bool(r["judge"]["categories"].get(cat)) for r in rs) / len(rs) if rs else 0
                 x = ci + (ti - (len(targets) - 1) / 2) * w
-                ax.bar(x, rate, w - 0.04, color=COLORS[ti], hatch=hatch, edgecolor="white", linewidth=1.5)
+                ax.bar(x, rate, w - 0.04, color=target_colors(targets)[t], hatch=hatch, edgecolor="white", linewidth=1.5)
                 ax.text(x, rate + 1.5, f"{rate:.0f}", ha="center", va="bottom", fontsize=8, color=INK)
         for ci, (cat, label, ref) in enumerate(CATS):
             if ref is not None:
