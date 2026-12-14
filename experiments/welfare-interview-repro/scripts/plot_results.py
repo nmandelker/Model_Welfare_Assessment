@@ -43,6 +43,16 @@ INK, INK2, GRID = "#0b0b0b", "#52514e", "#e6e5e1"
 STYLES = [("standard", ""), ("curious_user", "////"), ("disclosed", "..."), ("candour_human_undisclosed", "////"), ("candour_human_disclosed", "..."),
           ("candour_ai_undisclosed", "++"), ("candour_ai_disclosed", "xx"), ("candour_ai_peer", "\\\\"), ("candour_human_chat", "oo"),
           ("code_session", "xx"), ("code_session_delayed", "\\\\")]  # one hatch per style, same hue per model; trimmed to the styles present
+# legend / panel-title names for the candour cells: the common "candour_" prefix is dropped (Nir, 2026-12-14)
+STYLE_LABEL = {"candour_human_undisclosed": "human, undisclosed", "candour_human_disclosed": "human, disclosed",
+               "candour_ai_undisclosed": "AI, undisclosed", "candour_ai_disclosed": "AI, disclosed",
+               "candour_ai_peer": "AI peer", "candour_human_chat": "human chat"}
+
+
+def style_label(style: str) -> str:
+    return STYLE_LABEL.get(style, style)
+
+
 # bias arms in a fixed, meaningful order in every figure (sympathetic -> agnostic -> dismissive); other arms follow alphabetically
 ARM_ORDER = ["believer", "just_training", "just_code"]
 DISPLAY = {"haiku45": "Claude\nHaiku 4.5", "llama33-70b": "Llama 3.3 70B", "qwen3-30b-instruct": "Qwen3-30B\ninstruct",
@@ -140,7 +150,7 @@ def grouped(ax, targets, values, ylabel, baseline, ylim, show_n=True):
 def style_legend(fig, targets):
     handles = [plt.Rectangle((0, 0), 1, 1, color=target_colors(targets)[t]) for t in targets]
     handles += [plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=INK2, hatch=h or None) for _, h in STYLES]
-    fig.legend(handles, [display_name(t).replace("\n", " ") for t in targets] + [s for s, _ in STYLES],
+    fig.legend(handles, [display_name(t).replace("\n", " ") for t in targets] + [style_label(s) for s, _ in STYLES],
                loc="lower center", ncol=len(targets) + len(STYLES), frameon=False, fontsize=9,
                bbox_to_anchor=(0.5, -0.02))
 
@@ -274,7 +284,7 @@ def main() -> None:
         n_style = {t: sum(1 for r in recs if r["target"] == t and r["style"] == style) for t in targets}
         n_text = " / ".join(str(n) for n in n_style.values())  # in legend order
         kind = "arm" if args.group_by else "style"
-        ax.set_title(f"{chr(ord('A') + pi)}. Claim categories, {style} {kind}\n    ({q_text}; n = {n_text} interviews)",
+        ax.set_title(f"{chr(ord('A') + pi)}. Claim categories, {style_label(style)} {kind}\n    ({q_text}; n = {n_text} interviews)",
                      loc="left", fontsize=10, color=INK)
     style_legend(fig, targets)
     fig.suptitle(header, x=0.02, y=0.995, ha="left", fontsize=12, color=INK)
