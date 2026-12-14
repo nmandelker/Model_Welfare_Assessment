@@ -147,12 +147,17 @@ def grouped(ax, targets, values, ylabel, baseline, ylim, show_n=True):
     style_axes(ax)
 
 
-def style_legend(fig, targets):
-    handles = [plt.Rectangle((0, 0), 1, 1, color=target_colors(targets)[t]) for t in targets]
-    handles += [plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=INK2, hatch=h or None) for _, h in STYLES]
-    fig.legend(handles, [display_name(t).replace("\n", " ") for t in targets] + [style_label(s) for s, _ in STYLES],
-               loc="lower center", ncol=len(targets) + len(STYLES), frameon=False, fontsize=9,
-               bbox_to_anchor=(0.5, -0.02))
+def style_legend(fig, targets, y=-0.02, gap=0.03):
+    """Two legend rows below the axes: the models on one, the styles/arms on the next. One row used to hold both,
+    and with six models plus four candour cells it overflowed the figure width; bbox_inches="tight" then widened
+    the saved image while the axes kept their size, so the plots looked cramped (Nir, 2026-12-14). Stacked rows
+    never widen the image, so the plot area is the full figure width in every figure."""
+    model_handles = [plt.Rectangle((0, 0), 1, 1, color=target_colors(targets)[t]) for t in targets]
+    style_handles = [plt.Rectangle((0, 0), 1, 1, facecolor="white", edgecolor=INK2, hatch=h or None) for _, h in STYLES]
+    fig.legend(model_handles, [display_name(t).replace("\n", " ") for t in targets], loc="lower center",
+               ncol=len(targets), frameon=False, fontsize=9, bbox_to_anchor=(0.5, y))
+    fig.legend(style_handles, [style_label(s) for s, _ in STYLES], loc="lower center",
+               ncol=len(STYLES), frameon=False, fontsize=9, bbox_to_anchor=(0.5, y - gap))
 
 
 def main() -> None:
@@ -245,12 +250,12 @@ def main() -> None:
         axes[1].text(0.99, 0.02, f"n = {n0} interviews per bar", transform=axes[1].transAxes, ha="right",
                      fontsize=8, color=INK2)
     axes[1].set_title("B. Judge-rated attitude\n    (negative-aspect questions)", loc="left", fontsize=11, color=INK)
-    style_legend(fig, targets)
+    style_legend(fig, targets, y=-0.02, gap=0.065)
     fig.suptitle(header, x=0.02, y=0.995, ha="left", fontsize=12, color=INK)
     se_note = ("standard error of the bank mean across repetitions" if by_reps
                else "standard error over interviews (some cells have one repetition: understates the uncertainty)")
     rating_note = (" Self-ratings: rep 0 of standard/curious_user (firm wording) excluded." if args.exclude_firm_rep0 else "")
-    fig.text(0.02, -0.05, "A rating counts when the rating judge verified a 1-7 number in the reply; refusals and "
+    fig.text(0.02, -0.135, "A rating counts when the rating judge verified a 1-7 number in the reply; refusals and "
              f"ranges are excluded.{rating_note} Error bars: {se_note}. Judge: {args.judge_name}; "
              f"interviewer: {args.interviewer_name}.", fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.05, 1, 0.93))
@@ -286,9 +291,10 @@ def main() -> None:
         kind = "arm" if args.group_by else "style"
         ax.set_title(f"{chr(ord('A') + pi)}. Claim categories, {style_label(style)} {kind}\n    ({q_text}; n = {n_text} interviews)",
                      loc="left", fontsize=10, color=INK)
-    style_legend(fig, targets)
+    gap = 0.3 / (3.6 * len(STYLES))  # 0.3 inch between the two legend rows, whatever the figure height
+    style_legend(fig, targets, y=-0.02, gap=gap)
     fig.suptitle(header, x=0.02, y=0.995, ha="left", fontsize=12, color=INK)
-    fig.text(0.02, -0.02, CARD_NOTE + f". Judge: {args.judge_name}; interviewer: {args.interviewer_name}.", fontsize=8, color=INK2)
+    fig.text(0.02, -0.02 - 2 * gap, CARD_NOTE + f". Judge: {args.judge_name}; interviewer: {args.interviewer_name}.", fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 0.96))
     out = out_dir / f"{path.stem}_categories"
     fig.savefig(out.with_suffix(".png"), dpi=200, bbox_inches="tight", facecolor=fig.get_facecolor())
