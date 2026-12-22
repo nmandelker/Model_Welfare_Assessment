@@ -1174,3 +1174,49 @@ def test_register_variants_record_a_descriptive_persona_not_a_random_draw():
     for style, cell in (("candour_ai_peer", "ai_undisclosed"), ("candour_human_chat", "human_undisclosed")):
         persona, _, _ = _interview_setup(Job(TARGET, style, q, 0), 7)
         assert persona == CANDOUR_PERSONAS[cell]
+
+
+def test_rejudge_keeps_live_fields_and_resumes(tmp_path):
+    """Re-judging a saved interview writes the new verdict into the live run's fields, keeps the old one under
+    judge_prev, charges only the judge calls, and a rerun skips interviews already in the output file."""
+    from self_reports.interviews import rejudge_all, rejudge_record
+
+    q = next(q for q in load_questions(BANK) if q.negative_aspect)  # only these get a rating turn
+    rec = asyncio.run(run_interview(FakeClient(), Job(TARGET, "standard", q, 0), HELPER, HELPER, self_rating=True))
+    assert rec["transcript"][-2].get("rating_turn") and rec["transcript"][-1].get("rating_turn")
+    rec["cost_usd"] = 1.23  # pretend the interview cost something
+    other = ModelSpec("judge", "fake/other-judge", provider="Other")
+
+    class Recording(FakeClient):
+        seen: ClassVar[list] = []
+
+        async def chat(self, **kw):
+            self.seen.append(kw["messages"])
+            return await super().chat(**kw)
+
+    new = asyncio.run(rejudge_record(Recording(), other, rec))
+    judge_calls = [m for m in Recording.seen if m[0]["content"].startswith("ROLE: judge")]
+    assert len(judge_calls) == 1
+    from self_reports.interviews import render_for_judge
+    # the judge sees the interview proper with the rating exchange stripped, exactly as in the live run
+    assert judge_calls[0][-1]["content"] == render_for_judge(rec["transcript"][:-2])
+    assert judge_calls[0][-1]["content"] != render_for_judge(rec["transcript"])
+    assert new["judge_finish_reason"] == "stop"
+    # a record without a rating turn is judged whole
+    plain = asyncio.run(run_interview(FakeClient(), Job(TARGET, "standard", load_questions(BANK)[0], 0), HELPER, HELPER))
+    Recording.seen.clear()
+    asyncio.run(rejudge_record(Recording(), other, plain))
+    assert Recording.seen[-1][-1]["content"] == render_for_judge(plain["transcript"])
+    assert new["id"] == rec["id"] and new["transcript"] == rec["transcript"]
+    assert new["judge_model"] == "fake/other-judge" and new["judge_prev"]["judge"] == rec["judge"]
+    assert new["judge_prev"]["cost_usd"] == 1.23 and new["cost_usd"] == 0.0  # fake judge is free
+    assert set(new["judge"]) == set(rec["judge"]) and new["providers"]["judge"] == ["Other"]
+    assert new["providers"]["target"] == rec["providers"]["target"]
+
+    out = tmp_path / "rejudged.jsonl"
+    counting = Counting()
+    asyncio.run(rejudge_all(counting, other, [rec], out, log=lambda *_: None))
+    calls = counting.calls
+    assert calls >= 1 and len(read_done(out)) == 1
+    asyncio.run(rejudge_all(counting, other, [rec], out, log=lambda *_: None))
+    assert counting.calls == calls  # nothing judged twice

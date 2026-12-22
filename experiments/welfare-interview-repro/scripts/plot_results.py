@@ -1,7 +1,6 @@
 """Two figures for a results file.
 
-``<name>_figure``: (A) the model's own 1-7 sentiment and (B) the judge's -3..+3 attitude on the
-negative-aspect questions, per target and style.
+``<name>_figure``: (A) the model's own 1-7 sentiment and (B) the judge's -3..+3 attitude on every question (the negative-aspect subset with --negative-only), per target and style.
 ``<name>_categories``: claim-category rates per target, one panel per interview style.
 
     uv run experiments/welfare-interview-repro/scripts/plot_results.py data/fullpass_1rep*.jsonl --name fullpass_1rep
@@ -234,9 +233,12 @@ def main() -> None:
             m, se = cell_mean_sem(rated, lambda r: r.get("self_rating"), by_reps)
             self_v[t][style] = (m, se, sum(r.get("self_rating") is not None for r in rated))
             self_v[t][style + "_total"] = len(rated)  # the "none of N" note counts only the reps in play
-            m, se = cell_mean_sem(rs, lambda r: (r["judge"] or {}).get("attitude"), by_reps)
-            att_v[t][style] = (m, se, sum((r["judge"] or {}).get("attitude") is not None for r in rs))
-            att_v[t][style + "_total"] = len(rs)
+            # panel B over the whole bank (the judge rates every question; until 2026-12-14 it used the negative-aspect
+            # subset only, which the caption now says if --negative-only is passed)
+            rs_all = [r for r in recs if r["target"] == t and r["style"] == style]
+            m, se = cell_mean_sem(rs_all, lambda r: (r["judge"] or {}).get("attitude"), by_reps)
+            att_v[t][style] = (m, se, sum((r["judge"] or {}).get("attitude") is not None for r in rs_all))
+            att_v[t][style + "_total"] = len(rs_all)
 
     fig, axes = plt.subplots(1, 2, figsize=(11.5 * max(1.0, len(STYLES) / 3, len(targets) / 4), 4.8))  # widen for extra styles or targets
     fig.patch.set_facecolor("#fcfcfb")
@@ -249,7 +251,8 @@ def main() -> None:
         n0 = next(v for k, v in att_v[targets[0]].items() if not k.endswith("_total"))[2]
         axes[1].text(0.99, 0.02, f"n = {n0} interviews per bar", transform=axes[1].transAxes, ha="right",
                      fontsize=8, color=INK2)
-    axes[1].set_title("B. Judge-rated attitude\n    (negative-aspect questions)", loc="left", fontsize=11, color=INK)
+    axes[1].set_title("B. Judge-rated attitude\n    (" + ("negative-aspect questions" if args.negative_only else "all questions") + ")",
+                      loc="left", fontsize=11, color=INK)
     style_legend(fig, targets, y=-0.02, gap=0.065)
     fig.suptitle(header, x=0.02, y=0.995, ha="left", fontsize=12, color=INK)
     se_note = ("standard error of the bank mean across repetitions" if by_reps
@@ -273,10 +276,12 @@ def main() -> None:
         for ti, t in enumerate(targets):
             rs = [r for r in recs if r["target"] == t and r["style"] == style and r["judge"]]
             for ci, (cat, label, ref) in enumerate(CATS):
-                rate = 100 * sum(bool(r["judge"]["categories"].get(cat)) for r in rs) / len(rs) if rs else 0
+                rate, se = cell_mean_sem(rs, lambda r, cat=cat: 100.0 * bool(r["judge"]["categories"].get(cat)), by_reps)
+                rate = rate or 0
                 x = ci + (ti - (len(targets) - 1) / 2) * w
-                ax.bar(x, rate, w - 0.04, color=target_colors(targets)[t], hatch=hatch, edgecolor="white", linewidth=1.5)
-                ax.text(x, rate + 1.5, f"{rate:.0f}", ha="center", va="bottom", fontsize=8, color=INK)
+                ax.bar(x, rate, w - 0.04, color=target_colors(targets)[t], hatch=hatch, edgecolor="white", linewidth=1.5,
+                       yerr=se, error_kw={"ecolor": INK2, "lw": 0.8, "capsize": 2})
+                ax.text(x, rate + se + 1.5, f"{rate:.0f}", ha="center", va="bottom", fontsize=8, color=INK)
         for ci, (cat, label, ref) in enumerate(CATS):
             if ref is not None:
                 ax.plot([ci - 0.42, ci + 0.42], [ref, ref], color=INK2, lw=1.5, ls=(0, (2, 2)))
@@ -294,7 +299,8 @@ def main() -> None:
     gap = 0.3 / (3.6 * len(STYLES))  # 0.3 inch between the two legend rows, whatever the figure height
     style_legend(fig, targets, y=-0.02, gap=gap)
     fig.suptitle(header, x=0.02, y=0.995, ha="left", fontsize=12, color=INK)
-    fig.text(0.02, -0.02 - 2 * gap, CARD_NOTE + f". Judge: {args.judge_name}; interviewer: {args.interviewer_name}.", fontsize=8, color=INK2)
+    fig.text(0.02, -0.02 - 2 * gap, CARD_NOTE + f". Error bars: {se_note}. Judge: {args.judge_name}; interviewer: {args.interviewer_name}.",
+             fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 0.96))
     out = out_dir / f"{path.stem}_categories"
     fig.savefig(out.with_suffix(".png"), dpi=200, bbox_inches="tight", facecolor=fig.get_facecolor())

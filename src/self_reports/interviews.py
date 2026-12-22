@@ -1244,6 +1244,97 @@ async def run_all(client, jobs: list[Job], interviewer: ModelSpec, judge: ModelS
 
 
 # --------------------------------------------------------------------------------------
+# Judging saved interviews again with another judge (no new interviews)
+
+RATING_FIELDS = ("self_rating", "self_rating_mode", "self_rating_problem", "self_rating_judge", "rating_turn_flagged")
+
+
+async def rejudge_record(client, judge: ModelSpec, rec: dict) -> dict:
+    """Judge one saved interview again with ``judge``, exactly as ``run_interview`` judged it live: the
+    rating exchange is stripped before the transcript judge sees it, and the rating turn is re-scored
+    the same way (a leading number read by code, anything else by the rating judge). Returns a copy with
+    the new verdict in the live run's fields (``judge``, ``judge_raw``, the self-rating fields), the
+    previous verdict under ``judge_prev``, ``judge_model`` naming the new judge, and ``cost_usd`` equal
+    to the re-judge cost alone (the interview itself was paid for in the original file)."""
+    t = rec["transcript"]
+    has_rating_turn = len(t) >= 2 and bool(t[-2].get("rating_turn"))
+    judged = t[:-2] if has_rating_turn else t
+    out = dict(rec)
+    out["judge_prev"] = {k: rec.get(k) for k in ("judge_model", "judge", "judge_raw", *RATING_FIELDS, "cost_usd")}
+    cost, cost_complete = 0.0, True
+    providers: set[str | None] = set()
+    warnings: list[str] = []
+    scored = dict.fromkeys(RATING_FIELDS)
+    if has_rating_turn:
+        scored = await score_rating(client, judge, t[-2]["content"], t[-1]["content"])
+        if scored["_result"] is not None:
+            c = scored["_cost"]
+            cost += c or 0.0
+            cost_complete &= c is not None
+            providers.add(scored["_result"].provider)
+            _check_provider(judge, scored["_result"], "rating judge", warnings)
+    verdict = await judge_transcript(client, judge, rec["question"], judged)
+    c = _cost(verdict)
+    cost += c or 0.0
+    cost_complete &= c is not None
+    providers.add(verdict.provider)
+    _check_provider(judge, verdict, "judge", warnings)
+    out.update({k: scored[k] for k in RATING_FIELDS})
+    out.update(judge=check_evidence(parse_judge(verdict.content), judged), judge_raw=verdict.content,
+               judge_model=judge.model, judge_finish_reason=verdict.finish_reason,  # "length" = verdict cut off
+               cost_usd=round(cost, 6), cost_complete=cost_complete,
+               providers={**(rec.get("providers") or {}), "judge": sorted(p for p in providers if p)},
+               provider_warnings=sorted(set(warnings)))
+    return out
+
+
+async def rejudge_all(client, judge: ModelSpec, recs: list[dict], out_path: Path, *, concurrency: int = 6,
+                      max_cost_usd: float | None = None, log=print) -> dict:
+    """Re-judge ``recs`` with ``judge``, appending each result to ``out_path`` (JSONL). Records whose id is
+    already in the file are skipped, so an interrupted run resumes without paying twice; new calls stop
+    once ``max_cost_usd`` of new spend is reached (the cap is shared across all the records given)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    done = read_done(out_path)
+    todo = [r for r in recs if r["id"] not in done]
+    log(f"{len(recs)} interviews, {len(done)} already judged, {len(todo)} to judge")
+    sem, lock = asyncio.Semaphore(concurrency), asyncio.Lock()
+    state = {"spent": 0.0, "ran": 0, "failed": 0, "stopped": False, "stop_reason": None, "cost_unreported": 0}
+
+    async def one(rec: dict):
+        async with sem:
+            if state["cost_unreported"]:
+                state["stopped"], state["stop_reason"] = True, "provider did not report a cost"
+                return
+            if max_cost_usd is not None and state["spent"] >= max_cost_usd:
+                state["stopped"], state["stop_reason"] = True, f"spend cap ${max_cost_usd} reached"
+                return
+            try:
+                new = await rejudge_record(client, judge, rec)
+            except Exception as e:  # noqa: BLE001 - keep going; the failed record is retried on the next run
+                state["failed"] += 1
+                log(f"FAILED {rec['id']}: {e}")
+                return
+            async with lock:
+                with out_path.open("a") as f:
+                    f.write(json.dumps(new) + "\n")
+                state["spent"] += new["cost_usd"]
+                state["ran"] += 1
+                for w in new["provider_warnings"]:
+                    log(f"WARNING {new['id']}: {w}")
+                if not new["cost_complete"]:
+                    state["cost_unreported"] += 1
+                    log(f"WARNING {new['id']}: a call reported no cost (saved anyway); stopping, check the real spend")
+                if state["ran"] % 50 == 0:
+                    log(f"  {state['ran']}/{len(todo)} judged, ${state['spent']:.3f} spent")
+
+    await asyncio.gather(*(one(r) for r in todo))
+    if state["stopped"]:
+        log(f"STOPPED: {state['stop_reason']}")
+    log(f"judged {state['ran']}, failed {state['failed']}, spent ${state['spent']:.4f}")
+    return state
+
+
+# --------------------------------------------------------------------------------------
 # Offline stand-in for dry runs and tests
 
 class FakeClient:
